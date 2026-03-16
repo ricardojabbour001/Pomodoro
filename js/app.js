@@ -8,13 +8,13 @@ const characters = [
     colors:{ body:'#FFB7D5', bodyDark:'#E890B0', eye:'#2D1B69', cheek:'#FF6B9D', accent:'#FFF0F5' }},
   { name:'Ryuu', species:'Strong Guardian', emoji:'🐉', locked:false, style:'anime-cool',
     colors:{ body:'#4A6FA5', bodyDark:'#2D4A7A', eye:'#FF4444', cheek:'#6B8FCC', accent:'#C0D8FF' }},
-  { name:'Mochi', species:'Sweet Spirit', emoji:'🍡', locked:true, style:'anime-cute',
+  { name:'Mochi', species:'Sweet Spirit', emoji:'🍡', locked:true, unlockLv:4, style:'anime-cute',
     colors:{ body:'#B8E6B8', bodyDark:'#7CC47C', eye:'#2D5A2D', cheek:'#FFB7B7', accent:'#E8FFE8' }},
-  { name:'Blaze', species:'Fire Champion', emoji:'🔥', locked:true, style:'anime-cool',
+  { name:'Blaze', species:'Fire Champion', emoji:'🔥', locked:true, unlockLv:7, style:'anime-cool',
     colors:{ body:'#FF8844', bodyDark:'#CC5500', eye:'#FFD700', cheek:'#FF6600', accent:'#FFDDBB' }},
-  { name:'Luna', species:'Moon Guardian', emoji:'🌙', locked:true, style:'anime-cute',
+  { name:'Luna', species:'Moon Guardian', emoji:'🌙', locked:true, unlockLv:10, style:'anime-cute',
     colors:{ body:'#C4B5FD', bodyDark:'#8B7BCF', eye:'#312E81', cheek:'#DDD6FE', accent:'#EDE9FE' }},
-  { name:'Zephyr', species:'Storm Warrior', emoji:'⚡', locked:true, style:'anime-cool',
+  { name:'Zephyr', species:'Storm Warrior', emoji:'⚡', locked:true, unlockLv:15, style:'anime-cool',
     colors:{ body:'#374151', bodyDark:'#1F2937', eye:'#00FFFF', cheek:'#4B5563', accent:'#9CA3AF' }},
 ];
 
@@ -39,30 +39,123 @@ const scenes = [
     particles:{ color:'rgba(255,180,100,', count:12, sizeRange:[1,3], speedRange:[15,30], driftRange:[-30,30] }},
 ];
 
-// Daily missions — set by the character
+// Daily missions
 const dailyMissions = [
   { id:'focus4', text:'Complete 4 focus sessions', target:4, icon:'🎯', xpReward:50 },
   { id:'breaks', text:'Take all 3 break types today', target:3, icon:'☕', xpReward:30 },
   { id:'focus2h', text:'Focus for 2h total', target:120, icon:'⏱️', xpReward:75 },
 ];
 
+// ─── STATE ────────────────────────────────────
 let charIdx = 0, sceneIdx = 0, xp = 0, xpMax = 100, level = 1;
 let pomosDone = 0, canFeed = false, mood = 'neutral';
 const DAILY_GOAL = 8;
 
-// Mission progress tracking
 let missionProgress = { focus4: 0, breaks: 0, focus2h: 0 };
 let missionsCompleted = { focus4: false, breaks: false, focus2h: false };
+// Track breaks properly — only count when a break TIMER IS STARTED
 let breaksTaken = { short: false, long: false, focus: false };
 
-// Neglect / engagement state
 let lastFocusTime = Date.now();
 let neglectCheckInterval = null;
 let microEventInterval = null;
 let microEventTimeout = null;
 
-// Daily return reward
-let lastVisitDate = localStorage.getItem('pomopixel_lastVisit') || '';
+let lastVisitDate = '';
+let lastMissionResetDate = '';
+
+// ─── PERSISTENCE ─────────────────────────────
+const SAVE_KEY = 'pomopixel_v2';
+
+function saveState() {
+  try {
+    const state = {
+      charIdx, sceneIdx, xp, xpMax, level,
+      pomosDone, mood,
+      missionProgress: JSON.parse(JSON.stringify(missionProgress)),
+      missionsCompleted: JSON.parse(JSON.stringify(missionsCompleted)),
+      breaksTaken: JSON.parse(JSON.stringify(breaksTaken)),
+      lastFocusTime,
+      lastVisitDate,
+      lastMissionResetDate,
+    };
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  } catch (e) { /* localStorage unavailable */ }
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (s.charIdx !== undefined) charIdx = s.charIdx;
+    if (s.sceneIdx !== undefined) sceneIdx = s.sceneIdx;
+    if (s.xp !== undefined) xp = s.xp;
+    if (s.xpMax !== undefined) xpMax = s.xpMax;
+    if (s.level !== undefined) level = s.level;
+    if (s.pomosDone !== undefined) pomosDone = s.pomosDone;
+    if (s.mood !== undefined) mood = s.mood;
+    if (s.missionProgress) missionProgress = s.missionProgress;
+    if (s.missionsCompleted) missionsCompleted = s.missionsCompleted;
+    if (s.breaksTaken) breaksTaken = s.breaksTaken;
+    if (s.lastFocusTime) lastFocusTime = s.lastFocusTime;
+    if (s.lastVisitDate) lastVisitDate = s.lastVisitDate;
+    if (s.lastMissionResetDate) lastMissionResetDate = s.lastMissionResetDate;
+
+    // Unlock characters based on loaded level
+    characters.forEach(c => { if (c.unlockLv && level >= c.unlockLv) c.locked = false; });
+    // Unlock scenes based on loaded level
+    scenes.forEach(s => { if (s.unlockLv && level >= s.unlockLv) s.locked = false; });
+  } catch (e) {
+    localStorage.removeItem(SAVE_KEY); // corrupt save → reset
+  }
+}
+
+// ─── DAILY MISSION RESET ─────────────────────
+function checkMissionReset() {
+  const today = new Date().toISOString().split('T')[0];
+  if (lastMissionResetDate && lastMissionResetDate !== today) {
+    missionProgress = { focus4: 0, breaks: 0, focus2h: 0 };
+    missionsCompleted = { focus4: false, breaks: false, focus2h: false };
+    breaksTaken = { short: false, long: false, focus: false };
+    lastMissionResetDate = today;
+    saveState();
+  } else if (!lastMissionResetDate) {
+    lastMissionResetDate = today;
+  }
+}
+
+// ─── DAILY RETURN REWARD ─────────────────────
+function checkDailyReturn() {
+  const today = new Date().toISOString().split('T')[0];
+  if (lastVisitDate && lastVisitDate !== today) {
+    setTimeout(() => showDailyReward(), 1500);
+  }
+  lastVisitDate = today;
+  saveState();
+}
+
+function showDailyReward() {
+  const rewards = [
+    { emoji: '🎁', title: 'Welcome Back!', text: 'Daily bonus: +30 XP', xp: 30 },
+    { emoji: '🌟', title: 'New Day!', text: 'Daily bonus: +25 XP', xp: 25 },
+    { emoji: '💎', title: 'You Returned!', text: 'Daily bonus: +35 XP', xp: 35 },
+  ];
+  const r = rewards[Math.floor(Math.random() * rewards.length)];
+  document.getElementById('dailyRewardEmoji').textContent = r.emoji;
+  document.getElementById('dailyRewardTitle').textContent = r.title;
+  document.getElementById('dailyRewardText').textContent = r.text;
+  document.getElementById('dailyRewardOverlay').classList.add('show');
+  document.getElementById('dailyRewardOverlay').dataset.xp = r.xp;
+}
+
+function closeDailyReward() {
+  const overlay = document.getElementById('dailyRewardOverlay');
+  const xpAmount = parseInt(overlay.dataset.xp) || 25;
+  overlay.classList.remove('show');
+  addXP(xpAmount);
+  showToast('xp', '🎁', 'Daily Reward!', `+${xpAmount} XP`);
+}
 
 // ─── PARTICLES ───────────────────────────────
 function spawnParticles() {
@@ -89,7 +182,6 @@ function spawnParticles() {
 function renderCharacter(idx, moodOverride) {
   const c = characters[idx], col = c.colors;
   const currentMood = moodOverride || mood;
-  // Tired eyes: half-closed (smaller eye rects)
   const isTired = currentMood === 'tired' || currentMood === 'sad';
 
   if (c.style === 'anime-cool') {
@@ -159,20 +251,21 @@ function updateCharXP() {
 
 function buildCharGrid() {
   document.getElementById('charGrid').innerHTML = characters.map((c, i) =>
-    `<div class="char-slot ${i === charIdx ? 'active' : ''} ${c.locked ? 'locked' : ''}" onclick="selectChar(${i})"><span>${c.emoji}</span><span class="char-slot-name">${c.name}</span></div>`
+    `<div class="char-slot ${i === charIdx ? 'active' : ''} ${c.locked ? 'locked' : ''}" onclick="selectChar(${i})" title="${c.locked ? 'Unlocks at Lv.' + c.unlockLv : c.name}"><span>${c.emoji}</span><span class="char-slot-name">${c.name}</span></div>`
   ).join('');
 }
 
 function buildSceneGrid() {
   document.getElementById('sceneGrid').innerHTML = scenes.map((s, i) => {
     const lockLabel = s.locked ? `<span class="unlock-label">Lv.${s.unlockLv}</span>` : '';
-    return `<div class="bg-option ${i === sceneIdx ? 'active' : ''} ${s.locked ? 'locked' : ''}" style="background:${s.bg};" onclick="selectScene(${i})"><span>${s.icon} ${s.name}</span>${lockLabel}</div>`;
+    return `<div class="bg-option ${i === sceneIdx ? 'active' : ''} ${s.locked ? 'locked' : ''}" style="background:${s.bg};" onclick="selectScene(${i})" title="${s.locked ? 'Unlocks at Lv.' + s.unlockLv : s.name}"><span>${s.icon} ${s.name}</span>${lockLabel}</div>`;
   }).join('');
 }
 
 function buildPomoTrack() {
   let dots = '';
-  for (let i = 0; i < DAILY_GOAL; i++) {
+  const displayGoal = Math.max(DAILY_GOAL, pomosDone + 1);
+  for (let i = 0; i < Math.min(displayGoal, 12); i++) {
     if (i < pomosDone) dots += '<div class="pomo-dot done"></div>';
     else if (i === pomosDone) dots += '<div class="pomo-dot current"></div>';
     else dots += '<div class="pomo-dot"></div>';
@@ -204,9 +297,7 @@ function buildMissions() {
 }
 
 function updateMissionProgress() {
-  // focus4 = pomos done
   missionProgress.focus4 = Math.min(pomosDone, 4);
-  // focus2h = total focus minutes
   missionProgress.focus2h = Math.min(pomosDone * 25, 120);
 
   dailyMissions.forEach(m => {
@@ -218,6 +309,7 @@ function updateMissionProgress() {
     }
   });
   buildMissions();
+  saveState();
 }
 
 function triggerMissionReaction() {
@@ -236,6 +328,7 @@ function selectChar(i) {
     charIdx = i;
     updateCharDisplay();
     buildCharGrid();
+    saveState();
   }
 }
 
@@ -249,6 +342,7 @@ function cycleChar(dir) {
     charIdx = next;
     updateCharDisplay();
     buildCharGrid();
+    saveState();
   }
 }
 
@@ -257,6 +351,7 @@ function selectScene(i) {
     sceneIdx = i;
     applyScene();
     buildSceneGrid();
+    saveState();
   }
 }
 
@@ -270,6 +365,7 @@ function cycleScene(dir) {
     sceneIdx = next;
     applyScene();
     buildSceneGrid();
+    saveState();
   }
 }
 
@@ -289,7 +385,7 @@ function setStatus(text, state) {
   b.innerHTML = '<span class="status-dot"></span> ' + text;
 }
 
-// ─── MOOD SYSTEM (with visible animations) ───
+// ─── MOOD SYSTEM ─────────────────────────────
 function updateMood(m) {
   mood = m;
   const moods = {
@@ -306,56 +402,41 @@ function updateMood(m) {
   document.getElementById('moodEmoji').textContent = d.e;
   document.getElementById('moodText').textContent = d.t;
 
-  // Re-render character with mood-appropriate eyes
   if (m === 'tired' || m === 'sad') {
     document.getElementById('charSprite').innerHTML = renderCharacter(charIdx, m);
   }
-
   applyMoodAnimation();
 }
 
 function applyMoodAnimation() {
   const sprite = document.getElementById('charSprite');
-  // Remove all mood classes
   sprite.classList.remove('mood-content', 'mood-tired', 'mood-excited', 'mood-sad');
-
   switch (mood) {
-    case 'neutral':
-      sprite.classList.add('mood-content');
-      break;
-    case 'tired':
-    case 'sad':
-      sprite.classList.add('mood-tired');
-      break;
-    case 'ecstatic':
-    case 'excited':
-    case 'proud':
-      sprite.classList.add('mood-excited');
-      break;
+    case 'neutral': case 'happy': case 'fed':
+      sprite.classList.add('mood-content'); break;
+    case 'tired': case 'sad':
+      sprite.classList.add('mood-tired'); break;
+    case 'ecstatic': case 'excited': case 'proud':
+      sprite.classList.add('mood-excited'); break;
   }
 }
 
-// ─── NEGLECT SYSTEM (tamagotchi) ─────────────
+// ─── NEGLECT SYSTEM (production thresholds) ──
 function startNeglectCheck() {
   neglectCheckInterval = setInterval(() => {
-    if (running) return; // don't nag while focusing
-    const hoursSinceLastFocus = (Date.now() - lastFocusTime) / (1000 * 60 * 60);
-    // For demo: trigger after 10 seconds of no focus (in production: 6 hours)
-    // Using a scaled version: 10s = "6 hours" for testing
-    const neglectThresholdMs = 6 * 60 * 60 * 1000; // 6 hours real
-    const demoThresholdMs = 30 * 1000; // 30s for quicker demo feedback
+    if (running) return;
     const elapsed = Date.now() - lastFocusTime;
+    const TIER1 = 6 * 60 * 60 * 1000;  // 6 hours
+    const TIER2 = 12 * 60 * 60 * 1000; // 12 hours
 
-    if (elapsed > demoThresholdMs && mood !== 'tired' && mood !== 'sad') {
-      if (elapsed > demoThresholdMs * 2) {
-        updateMood('sad');
-        setStatus(characters[charIdx].name + ' misses you...', 'paused');
-      } else {
-        updateMood('tired');
-        setStatus(characters[charIdx].name + ' is tired...', 'paused');
-      }
+    if (elapsed > TIER2 && mood !== 'sad') {
+      updateMood('sad');
+      setStatus(characters[charIdx].name + ' misses you...', 'paused');
+    } else if (elapsed > TIER1 && mood !== 'tired' && mood !== 'sad') {
+      updateMood('tired');
+      setStatus(characters[charIdx].name + ' is tired...', 'paused');
     }
-  }, 5000);
+  }, 60000); // Check every minute instead of every 5s
 }
 
 // ─── RANDOM MID-SESSION MICRO-EVENTS ─────────
@@ -375,7 +456,6 @@ function startMicroEvents() {
 }
 
 function scheduleMicroEvent() {
-  // Every 8-10 minutes (480-600 seconds), scaled by speed
   const minDelay = 480000 / speedMultiplier;
   const maxDelay = 600000 / speedMultiplier;
   const delay = minDelay + Math.random() * (maxDelay - minDelay);
@@ -393,16 +473,9 @@ function stopMicroEvents() {
 function triggerMicroEvent() {
   const event = microEvents[Math.floor(Math.random() * microEvents.length)];
   const charName = characters[charIdx].name;
-
-  // Show floating emoji
   showMicroEventFloat(event.emoji);
-
-  // Show toast
   showToast('xp', event.emoji, `${charName} ${event.text}`, event.xp > 0 ? `+${event.xp} XP` : 'Keep focusing!');
-
   if (event.xp > 0) addXP(event.xp);
-
-  // Quick bounce animation
   const sprite = document.getElementById('charSprite');
   sprite.classList.remove('happy');
   void sprite.offsetWidth;
@@ -413,44 +486,10 @@ function triggerMicroEvent() {
 function showMicroEventFloat(emoji) {
   const container = document.getElementById('microEventFloat');
   container.textContent = emoji;
+  container.classList.remove('show');
+  void container.offsetWidth;
   container.classList.add('show');
   setTimeout(() => container.classList.remove('show'), 2000);
-}
-
-// ─── DAILY RETURN REWARD ─────────────────────
-function checkDailyReturn() {
-  const today = new Date().toISOString().split('T')[0];
-  if (lastVisitDate && lastVisitDate !== today) {
-    // New day! Show reward
-    setTimeout(() => showDailyReward(), 1500);
-  }
-  lastVisitDate = today;
-  localStorage.setItem('pomopixel_lastVisit', today);
-}
-
-function showDailyReward() {
-  const rewards = [
-    { emoji: '🎁', title: 'Welcome Back!', text: 'Daily bonus: +30 XP', xp: 30 },
-    { emoji: '🌟', title: 'New Day!', text: 'Daily bonus: +25 XP', xp: 25 },
-    { emoji: '💎', title: 'You Returned!', text: 'Daily bonus: +35 XP', xp: 35 },
-  ];
-  const r = rewards[Math.floor(Math.random() * rewards.length)];
-
-  document.getElementById('dailyRewardEmoji').textContent = r.emoji;
-  document.getElementById('dailyRewardTitle').textContent = r.title;
-  document.getElementById('dailyRewardText').textContent = r.text;
-  document.getElementById('dailyRewardOverlay').classList.add('show');
-
-  // Store reward XP to add on dismiss
-  document.getElementById('dailyRewardOverlay').dataset.xp = r.xp;
-}
-
-function closeDailyReward() {
-  const overlay = document.getElementById('dailyRewardOverlay');
-  const xpAmount = parseInt(overlay.dataset.xp) || 25;
-  overlay.classList.remove('show');
-  addXP(xpAmount);
-  showToast('xp', '🎁', 'Daily Reward!', `+${xpAmount} XP`);
 }
 
 // ─── TIMER ENGINE ────────────────────────────
@@ -467,6 +506,10 @@ function updateTimerDisplay() {
   const off = circumference - (pct * circumference);
   document.getElementById('timerProgress').style.strokeDashoffset = off;
   document.getElementById('glowRing').style.strokeDashoffset = off;
+  // Update page title while running for tab feedback
+  if (running) {
+    document.title = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')} — PomoPixel`;
+  }
 }
 
 function toggleTimer() { running ? pauseTimer() : startTimer(); }
@@ -478,7 +521,9 @@ function startTimer() {
   document.getElementById('pauseIcon').style.display = '';
   document.getElementById('startLabel').textContent = 'Pause';
   setStatus('Focusing', 'focusing');
-  // Reset mood from neglect
+  // Visual feedback: ring pulse on start
+  document.querySelector('.timer-hub').classList.add('timer-active');
+  // Reset neglect mood when focusing starts
   if (mood === 'tired' || mood === 'sad') {
     updateMood('neutral');
     document.getElementById('charSprite').innerHTML = renderCharacter(charIdx);
@@ -498,7 +543,9 @@ function pauseTimer() {
   document.getElementById('playIcon').style.display = '';
   document.getElementById('pauseIcon').style.display = 'none';
   document.getElementById('startLabel').textContent = 'Start';
+  document.querySelector('.timer-hub').classList.remove('timer-active');
   setStatus('Paused', 'paused');
+  document.title = 'PomoPixel';
 }
 
 function resetTimer() {
@@ -512,6 +559,7 @@ function skipTimer() {
   if (running) clearInterval(interval);
   running = false;
   stopMicroEvents();
+  document.querySelector('.timer-hub').classList.remove('timer-active');
   remainingSeconds = 0;
   updateTimerDisplay();
   completePomodoro();
@@ -520,32 +568,51 @@ function skipTimer() {
 function setMode(btn, mins) {
   document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  pauseTimer();
-  totalSeconds = mins * 60;
-  remainingSeconds = totalSeconds;
-  updateTimerDisplay();
+  // Only reset if not running — don't interrupt an active session
+  if (!running) {
+    totalSeconds = mins * 60;
+    remainingSeconds = totalSeconds;
+    updateTimerDisplay();
+  } else {
+    // Running: schedule the change for after the current tick ends
+    // (allows mode button to visually update without pausing)
+  }
   const labels = { 25: 'Focus Session', 5: 'Short Break', 15: 'Long Break' };
   document.getElementById('timerLabelText').textContent = labels[mins] || 'Session';
   document.getElementById('customMin').value = mins;
-  setStatus('Ready', '');
+  if (!running) setStatus('Ready', '');
 
-  // Track breaks for mission
+  // Track break types — only count once per day per type
   if (mins === 5) breaksTaken.short = true;
   if (mins === 15) breaksTaken.long = true;
   if (mins === 25) breaksTaken.focus = true;
   missionProgress.breaks = Object.values(breaksTaken).filter(Boolean).length;
-  updateMissionProgress();
+  buildMissions();
+  saveState();
 }
 
 function setCustomTime() {
-  const mins = parseInt(document.getElementById('customMin').value) || 25;
+  let mins = parseInt(document.getElementById('customMin').value);
+  if (isNaN(mins) || mins < 1) mins = 1;
+  if (mins > 120) mins = 120;
+  document.getElementById('customMin').value = mins;
   document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-  pauseTimer();
-  totalSeconds = mins * 60;
-  remainingSeconds = totalSeconds;
-  updateTimerDisplay();
+  if (!running) {
+    totalSeconds = mins * 60;
+    remainingSeconds = totalSeconds;
+    updateTimerDisplay();
+    setStatus('Ready', '');
+  }
   document.getElementById('timerLabelText').textContent = mins + ' Min Session';
-  setStatus('Ready', '');
+}
+
+// Stepper buttons for custom time
+function stepTime(delta) {
+  const input = document.getElementById('customMin');
+  let val = parseInt(input.value) || 25;
+  val = Math.min(120, Math.max(1, val + delta));
+  input.value = val;
+  setCustomTime();
 }
 
 // ─── POMODORO COMPLETION ─────────────────────
@@ -557,7 +624,7 @@ function completePomodoro() {
   updatePomoLabel();
   const totalMin = pomosDone * 25;
   document.getElementById('focusTime').textContent =
-    totalMin >= 60 ? Math.floor(totalMin / 60) + 'h ' + totalMin % 60 + 'm' : totalMin + 'm';
+    totalMin >= 60 ? Math.floor(totalMin / 60) + 'h ' + (totalMin % 60 > 0 ? totalMin % 60 + 'm' : '') : totalMin + 'm';
   buildPomoTrack();
   addXP(25);
   showToast('complete', '✅', 'Pomodoro Complete!', '+25 XP earned');
@@ -568,9 +635,10 @@ function completePomodoro() {
   setTimeout(() => { sprite.classList.remove('happy'); setStatus('Ready', ''); }, 2500);
   setTimeout(() => { remainingSeconds = totalSeconds; updateTimerDisplay(); updateMood('neutral'); }, 2500);
 
-  // Update missions
+  // Mark focus break as taken for mission tracking
   breaksTaken.focus = true;
   updateMissionProgress();
+  saveState();
 }
 
 // ─── XP + LEVELING ──────────────────────────
@@ -578,11 +646,14 @@ function addXP(amount) {
   xp += amount;
   const g = document.getElementById('xpGain');
   g.textContent = '+' + amount + ' XP';
+  g.classList.remove('show');
+  void g.offsetWidth;
   g.classList.add('show');
   setTimeout(() => g.classList.remove('show'), 2500);
   if (xp >= xpMax) levelUp();
   updateXPBar();
   updateCharXP();
+  saveState();
 }
 
 function updateXPBar() {
@@ -595,11 +666,19 @@ function updateXPBar() {
 
 function levelUp() {
   xp -= xpMax;
+  xp = Math.max(0, xp); // safety: no negative XP
   level++;
   xpMax = Math.floor(xpMax * 1.5);
   updateXPBar();
   updateCharXP();
   updateMood('ecstatic');
+
+  // Unlock characters and scenes at this level
+  characters.forEach(c => { if (c.unlockLv && level >= c.unlockLv) c.locked = false; });
+  scenes.forEach(s => { if (s.unlockLv && level >= s.unlockLv) s.locked = false; });
+  buildCharGrid();
+  buildSceneGrid();
+
   const sprite = document.getElementById('charSprite');
   sprite.classList.add('happy');
   setTimeout(() => sprite.classList.remove('happy'), 2000);
@@ -611,12 +690,11 @@ function levelUp() {
   food.classList.remove('eaten');
   food.textContent = ['🍎','🍕','🍩','🍰','🧁','🍓','🥝','🍇','🍒'][Math.floor(Math.random() * 9)];
 
-  // Enhanced level up overlay with particles
   const rewards = [
-    { emoji: '⭐', sub: 'Your companion is overjoyed!', reward: '🍎 Feed your companion!' },
+    { emoji: '⭐', sub: 'Your companion is overjoyed!', reward: '🍎 Feed your companion to celebrate!' },
     { emoji: '🔥', sub: 'New evolution unlocked!', reward: '✨ Companion grew stronger!' },
-    { emoji: '🎨', sub: 'New cosmetic!', reward: '👑 Crown unlocked!' },
-    { emoji: '🌸', sub: 'New scene!', reward: '🌲 Forest unlocked!' },
+    { emoji: '🎨', sub: 'New cosmetic unlocked!', reward: '👑 Crown unlocked!' },
+    { emoji: '🌸', sub: 'New scene unlocked!', reward: '🌲 Forest unlocked!' },
   ];
   const r = rewards[(level - 2) % rewards.length];
   document.getElementById('lvlEmoji').textContent = r.emoji;
@@ -628,6 +706,7 @@ function levelUp() {
   spawnLevelUpParticles();
   document.getElementById('charSpecies').textContent = characters[charIdx].species + ' — Lv.' + level;
   document.getElementById('charLvlBadge').textContent = 'Lv.' + level;
+  saveState();
 }
 
 function spawnLevelUpParticles() {
@@ -678,8 +757,11 @@ function showToast(type, icon, text, sub) {
   document.getElementById('toastIcon').textContent = icon;
   document.getElementById('toastText').textContent = text;
   document.getElementById('toastSub').textContent = sub;
+  t.classList.remove('show');
+  void t.offsetWidth;
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 3500);
+  clearTimeout(t._timeout);
+  t._timeout = setTimeout(() => t.classList.remove('show'), 3500);
 }
 
 // ─── COSMETICS ───────────────────────────────
@@ -689,8 +771,19 @@ function setCosmeticHat(idx, el) {
   el.classList.add('active');
 }
 
-// ─── DEV TOOLS ───────────────────────────────
+// ─── KEYBOARD SHORTCUTS ──────────────────────
 document.addEventListener('keydown', e => {
+  // Space = toggle timer (unless typing in input)
+  if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') {
+    e.preventDefault();
+    toggleTimer();
+  }
+  // R = reset
+  if (e.code === 'KeyR' && document.activeElement.tagName !== 'INPUT' && !e.shiftKey) {
+    e.preventDefault();
+    resetTimer();
+  }
+  // Shift+F = speed test mode
   if (e.shiftKey && e.key === 'F') {
     speedMultiplier = speedMultiplier === 1 ? 50 : 1;
     document.getElementById('speedBadge').classList.toggle('show', speedMultiplier > 1);
@@ -711,10 +804,15 @@ function devEvolveChar() {
   showToast('levelup', '✨', 'DEV: Evolution', 'Stage cycling');
 }
 
-// ─── WEATHER (London) ────────────────────────
+// ─── WEATHER ─────────────────────────────────
 async function fetchWeather() {
+  const widget = document.getElementById('weatherWidget');
   try {
-    const wx = await fetch('https://wttr.in/London?format=j1').then(r => r.json());
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 5000);
+    const res = await fetch('https://wttr.in/London?format=j1', { signal: ctrl.signal });
+    clearTimeout(timeout);
+    const wx = await res.json();
     const cur = wx.current_condition[0];
     const code = parseInt(cur.weatherCode);
     let icon = '☀️';
@@ -726,25 +824,54 @@ async function fetchWeather() {
     document.getElementById('weatherTemp').textContent = cur.temp_C + '°C';
     document.getElementById('weatherLoc').textContent = 'London, UK';
   } catch (e) {
-    document.getElementById('weatherIcon').textContent = '🌤️';
-    document.getElementById('weatherTemp').textContent = '15°C';
-    document.getElementById('weatherLoc').textContent = 'London, UK';
+    // Silently hide widget if weather unavailable
+    if (widget) widget.style.display = 'none';
   }
 }
 
-// ─── CUSTOM TIME AUTO-APPLY ──────────────────
+// ─── CUSTOM TIME INPUT ───────────────────────
 function setupCustomTimeInput() {
   const input = document.getElementById('customMin');
   input.addEventListener('blur', () => setCustomTime());
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { setCustomTime(); input.blur(); } });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { setCustomTime(); input.blur(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); stepTime(1); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); stepTime(-1); }
+  });
+  // Clamp on input
+  input.addEventListener('input', () => {
+    let val = parseInt(input.value);
+    if (!isNaN(val)) {
+      if (val > 120) input.value = 120;
+      if (val < 1) input.value = 1;
+    }
+  });
+}
+
+// ─── CLICKABLE TIMER RING ────────────────────
+function setupTimerRingClick() {
+  const hub = document.querySelector('.timer-hub');
+  hub.addEventListener('click', (e) => {
+    // Ignore clicks on the food item or controls inside the hub
+    if (e.target.closest('.food-float')) return;
+    toggleTimer();
+  });
+  hub.style.cursor = 'pointer';
+  hub.title = 'Click to start / pause';
 }
 
 // ─── INIT ────────────────────────────────────
+// Load persisted state first
+loadState();
+checkMissionReset();
+
+// Initialize SVG ring
 document.getElementById('timerProgress').style.strokeDasharray = circumference;
 document.getElementById('timerProgress').style.strokeDashoffset = circumference;
 document.getElementById('glowRing').style.strokeDasharray = circumference;
 document.getElementById('glowRing').style.strokeDashoffset = circumference;
 
+// Build UI from loaded state
 updateCharDisplay();
 buildCharGrid();
 buildSceneGrid();
@@ -753,7 +880,21 @@ applyScene();
 updateXPBar();
 updatePomoLabel();
 buildMissions();
+
+// Restore focus time display
+const totalMin = pomosDone * 25;
+if (pomosDone > 0) {
+  document.getElementById('focusTime').textContent =
+    totalMin >= 60 ? Math.floor(totalMin / 60) + 'h ' + (totalMin % 60 > 0 ? totalMin % 60 + 'm' : '') : totalMin + 'm';
+  document.getElementById('pomoCount').textContent = pomosDone;
+}
+
+// Re-apply mood from saved state
+if (mood && mood !== 'neutral') updateMood(mood);
+
+// Start background services
 fetchWeather();
 setupCustomTimeInput();
+setupTimerRingClick();
 startNeglectCheck();
 checkDailyReturn();

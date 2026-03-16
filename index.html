@@ -3,7 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PomoPixel</title>
+<title>PomoPixel — Gamified Pomodoro Timer</title>
+<meta name="description" content="PomoPixel is a gamified Pomodoro timer with a pixel art companion. Earn XP, complete daily missions, and build focus habits that stick. Free, no sign-up required.">
+<meta name="keywords" content="pomodoro timer, focus timer, gamified productivity, pixel companion, study timer">
+<meta name="robots" content="index, follow">
+<meta property="og:title" content="PomoPixel — Focus Deep. Level Up.">
+<meta property="og:description" content="Gamified Pomodoro timer with a pixel companion. Earn XP, unlock scenes, complete missions.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://pomopixel.app/app">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -49,7 +57,7 @@
 
 <!-- Navigation -->
 <nav>
-  <div class="logo">
+  <a href="landing.html" class="logo" style="text-decoration:none;color:inherit;">
     <div class="logo-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round">
         <circle cx="12" cy="12" r="10"/>
@@ -57,7 +65,7 @@
       </svg>
     </div>
     Pomo<span>Pixel</span>
-  </div>
+  </a>
   <div class="nav-right">
     <div class="weather-widget" id="weatherWidget">
       <span class="weather-icon" id="weatherIcon">⏳</span>
@@ -214,33 +222,38 @@
         <button class="mode-btn" onclick="setMode(this,15)">Long Break</button>
       </div>
       <div class="custom-row">
-        <input type="number" id="customMin" min="1" max="120" value="25" />
+        <button class="custom-step" onclick="stepTime(-5)" title="Minus 5 minutes" aria-label="Decrease timer by 5 minutes">−</button>
+        <input type="number" id="customMin" min="1" max="120" value="25" aria-label="Custom timer minutes" />
         <span class="sep">min</span>
-        <button class="custom-apply" onclick="setCustomTime()" title="Apply custom time"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg></button>
+        <button class="custom-step" onclick="stepTime(5)" title="Plus 5 minutes" aria-label="Increase timer by 5 minutes">+</button>
+        <button class="custom-apply" onclick="setCustomTime()" title="Apply custom time" aria-label="Apply custom time"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg></button>
       </div>
     </div>
 
     <!-- Action buttons -->
     <div class="controls">
-      <button class="btn" onclick="resetTimer()">
+      <button class="btn" onclick="resetTimer()" title="Reset timer (R)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <polyline points="1 4 1 10 7 10"/>
           <path d="M3.51 15a9 9 0 102.13-9.36L1 10"/>
         </svg>
         Reset
       </button>
-      <button class="btn btn-primary" id="startBtn" onclick="toggleTimer()">
+      <button class="btn btn-primary" id="startBtn" onclick="toggleTimer()" title="Start / Pause (Space)">
         <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
         <svg id="pauseIcon" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
         <span id="startLabel">Start</span>
       </button>
-      <button class="btn-skip" onclick="skipTimer()">
+      <button class="btn-skip" onclick="skipTimer()" title="Skip to end">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <polygon points="5 4 15 12 5 20 5 4"/>
           <line x1="19" y1="5" x2="19" y2="19"/>
         </svg>
         Skip
       </button>
+    </div>
+    <div class="kbd-hint" aria-hidden="true">
+      <kbd>Space</kbd> start/pause &nbsp;·&nbsp; <kbd>R</kbd> reset
     </div>
 
     <!-- XP Bar -->
